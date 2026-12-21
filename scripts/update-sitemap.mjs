@@ -17,7 +17,12 @@ export function productPath(value) {
   }catch{return null;}
 }
 export function detailLinks(html) {
-  return [...new Set([...html.matchAll(/<a\b[^>]*>/gi)].map(m=>productPath(attrs(m[0]).href)).filter(Boolean))];
+  const paths=[...html.matchAll(/<a\b[^>]*>/gi)].map(match=>{
+    const href=attrs(match[0]).href;
+    // Catalog links can include a fragment for returning to the listing.
+    return productPath(href?.replace(/#from=(?:sale|vr|new)$/, ''));
+  });
+  return [...new Set(paths.filter(Boolean))];
 }
 export function pageIsIndexable(response,html,path) {
   const expected=new URL(path,SITE_URL).href;
@@ -101,7 +106,12 @@ export async function collectSitemap({existingPaths=[],fetcher=fetch,wait=ms=>ne
   for(const path of queue){
     checked++;
     let result;
-    try{result=await get(path);}catch{throw Error(`Temporary product failure: ${path}; keep the previous sitemap`);}
+    try{
+      try{result=await get(path);}catch(error){
+        if(!(error instanceof TypeError) && error?.name!=='TimeoutError' && error?.name!=='AbortError')throw error;
+        result=await get(path);
+      }
+    }catch{throw Error(`Temporary product failure: ${path}; keep the previous sitemap`);}
     const {response,html}=result;
     if(response.status===429 || response.status>=500 || response.status===401 || response.status===403)throw Error(`Temporary product failure: ${path} HTTP ${response.status}; keep the previous sitemap`);
     if(validDetail(response,html,path)){verified.add(path);onProgress({path,status:'verified'});}else{skipped.push(path);onProgress({path,status:'excluded'});}
