@@ -25,6 +25,14 @@ test('only exact product anchors are discovered, with unique canonical URLs and 
  assert.throws(()=>renderSitemap([...PUBLIC_PATHS,PUBLIC_PATHS[0]]));assert.throws(()=>renderSitemap(PUBLIC_PATHS.slice(1)));
 });
 
+test('known catalog return fragments are removed before validating product paths',()=>{
+ const links=['/product/actual001#from=sale','/product/actual001#from=vr','/product/actual002#from=new',
+  new URL('/product/actual002#from=sale',SITE_URL).href,'/product/actual003#from=unknown',
+  '/product/actual004?preview=1#from=sale','https://other.example/product/actual005#from=vr','/product/bad-id#from=new'];
+ assert.deepEqual(detailLinks(page('/sale',links)),['/product/actual001','/product/actual002']);
+ assert.throws(()=>renderSitemap([...PUBLIC_PATHS,links[0]]),/Invalid sitemap URLs/);
+});
+
 test('details require HTTP 200, one self canonical, matching product data, H1 and internal return links',()=>{
  const html=detail();assert(validDetail(response(),html,'/product/'+id));
  for(const status of [302,404,503])assert(!validDetail(response(status),html,'/product/'+id));
@@ -46,6 +54,36 @@ test('404 and redirects are excluded, bounded to 30 detail checks; temporary fai
  await assert.rejects(collectSitemap({fetcher:fixtureFetch(ids,{broken:new Map(ids.map(value=>['/product/'+value,new Response('missing',{status:404})]))}),wait:async()=>{}}),/No verified products/);
  for(const value of [Error('upstream'),new Response('temporary',{status:503}),new Response('limited',{status:429})])await assert.rejects(collectSitemap({fetcher:fixtureFetch(ids,{broken:new Map([['/product/'+ids[5],value]])}),wait:async()=>{}}),/Temporary product failure/);
  await assert.rejects(collectSitemap({fetcher:async()=>new Response('unavailable',{status:503}),wait:async()=>{}}),/Public page unavailable/);
+});
+
+test('a transient product timeout is retried once and a persistent timeout aborts',async()=>{
+ const path='/product/'+id;
+ const fixture=fixtureFetch([id]);
+ const timeout=()=>new DOMException('Timed out','TimeoutError');
+ let attempts=0;
+ const waits=[];
+ const result=await collectSitemap({
+  fetcher:async(url,options)=>{
+   if(new URL(url).pathname===path && ++attempts===1)throw timeout();
+   return fixture(url,options);
+  },
+  wait:async ms=>waits.push(ms),
+ });
+ assert.equal(attempts,2);
+ assert.equal(result.products,1);
+ assert.equal(result.requests,9);
+ assert.equal(waits.length,8);
+ assert(waits.every(ms=>ms===1200));
+
+ attempts=0;
+ await assert.rejects(collectSitemap({
+  fetcher:async(url,options)=>{
+   if(new URL(url).pathname===path){attempts++;throw timeout();}
+   return fixture(url,options);
+  },
+  wait:async()=>{},
+ }),/Temporary product failure/);
+ assert.equal(attempts,2);
 });
 
 test('existing products are all revalidated before new candidates and invalid slots are replenished',async()=>{
