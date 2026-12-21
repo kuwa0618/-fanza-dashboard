@@ -91,10 +91,16 @@ function candidates(groups) {
 export async function collectSitemap({existingPaths=[],fetcher=fetch,wait=ms=>new Promise(r=>setTimeout(r,ms)),interval=1200,onProgress=()=>{}}={}) {
   if(existingPaths.length>MAX_PRODUCTS || existingPaths.some(p=>!productPath(p)))throw Error('Invalid existing products');
   let requests=0;
-  const get=async path=>{
+  const request=async path=>{
     if(requests++)await wait(interval);
     const response=await fetcher(new URL(path,SITE_URL).href,{redirect:'manual',signal:AbortSignal.timeout(8000)});
     const html=await response.text();return {response,html};
+  };
+  const get=async path=>{
+    try{return await request(path);}catch(error){
+      if(!(error instanceof TypeError) && error?.name!=='TimeoutError' && error?.name!=='AbortError')throw error;
+      return request(path);
+    }
   };
   const groups=[];
   // Check all seven existing pages. Category HTML is reused for discovery (no extra list API calls).
@@ -106,12 +112,7 @@ export async function collectSitemap({existingPaths=[],fetcher=fetch,wait=ms=>ne
   for(const path of queue){
     checked++;
     let result;
-    try{
-      try{result=await get(path);}catch(error){
-        if(!(error instanceof TypeError) && error?.name!=='TimeoutError' && error?.name!=='AbortError')throw error;
-        result=await get(path);
-      }
-    }catch{throw Error(`Temporary product failure: ${path}; keep the previous sitemap`);}
+    try{result=await get(path);}catch{throw Error(`Temporary product failure: ${path}; keep the previous sitemap`);}
     const {response,html}=result;
     if(response.status===429 || response.status>=500 || response.status===401 || response.status===403)throw Error(`Temporary product failure: ${path} HTTP ${response.status}; keep the previous sitemap`);
     if(validDetail(response,html,path)){verified.add(path);onProgress({path,status:'verified'});}else{skipped.push(path);onProgress({path,status:'excluded'});}
