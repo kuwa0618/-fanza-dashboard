@@ -17,7 +17,12 @@ export function productPath(value) {
   }catch{return null;}
 }
 export function detailLinks(html) {
-  return [...new Set([...html.matchAll(/<a\b[^>]*>/gi)].map(m=>productPath(attrs(m[0]).href)).filter(Boolean))];
+  const paths=[...html.matchAll(/<a\b[^>]*>/gi)].map(match=>{
+    const href=attrs(match[0]).href;
+    // Catalog links can include a fragment for returning to the listing.
+    return productPath(href?.replace(/#from=(?:sale|vr|new)$/, ''));
+  });
+  return [...new Set(paths.filter(Boolean))];
 }
 export function pageIsIndexable(response,html,path) {
   const expected=new URL(path,SITE_URL).href;
@@ -86,10 +91,16 @@ function candidates(groups) {
 export async function collectSitemap({existingPaths=[],fetcher=fetch,wait=ms=>new Promise(r=>setTimeout(r,ms)),interval=1200,onProgress=()=>{}}={}) {
   if(existingPaths.length>MAX_PRODUCTS || existingPaths.some(p=>!productPath(p)))throw Error('Invalid existing products');
   let requests=0;
-  const get=async path=>{
+  const request=async path=>{
     if(requests++)await wait(interval);
     const response=await fetcher(new URL(path,SITE_URL).href,{redirect:'manual',signal:AbortSignal.timeout(8000)});
     const html=await response.text();return {response,html};
+  };
+  const get=async path=>{
+    try{return await request(path);}catch(error){
+      if(!(error instanceof TypeError) && error?.name!=='TimeoutError' && error?.name!=='AbortError')throw error;
+      return request(path);
+    }
   };
   const groups=[];
   // Check all seven existing pages. Category HTML is reused for discovery (no extra list API calls).
