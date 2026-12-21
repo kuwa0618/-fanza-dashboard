@@ -56,34 +56,39 @@ test('404 and redirects are excluded, bounded to 30 detail checks; temporary fai
  await assert.rejects(collectSitemap({fetcher:async()=>new Response('unavailable',{status:503}),wait:async()=>{}}),/Public page unavailable/);
 });
 
-test('a transient product timeout is retried once and a persistent timeout aborts',async()=>{
+test('transient listing and product timeouts are retried once and a persistent timeout aborts',async()=>{
  const path='/product/'+id;
  const fixture=fixtureFetch([id]);
  const timeout=()=>new DOMException('Timed out','TimeoutError');
- let attempts=0;
+ const attempts=new Map([['/sale',0],[path,0]]);
  const waits=[];
  const result=await collectSitemap({
   fetcher:async(url,options)=>{
-   if(new URL(url).pathname===path && ++attempts===1)throw timeout();
+   const requestedPath=new URL(url).pathname;
+   if(attempts.has(requestedPath)){
+    const count=attempts.get(requestedPath)+1;
+    attempts.set(requestedPath,count);
+    if(count===1)throw timeout();
+   }
    return fixture(url,options);
   },
   wait:async ms=>waits.push(ms),
  });
- assert.equal(attempts,2);
+ assert.deepEqual([...attempts.values()],[2,2]);
  assert.equal(result.products,1);
- assert.equal(result.requests,9);
- assert.equal(waits.length,8);
+ assert.equal(result.requests,10);
+ assert.equal(waits.length,9);
  assert(waits.every(ms=>ms===1200));
 
- attempts=0;
+ let productAttempts=0;
  await assert.rejects(collectSitemap({
   fetcher:async(url,options)=>{
-   if(new URL(url).pathname===path){attempts++;throw timeout();}
+   if(new URL(url).pathname===path){productAttempts++;throw timeout();}
    return fixture(url,options);
   },
   wait:async()=>{},
  }),/Temporary product failure/);
- assert.equal(attempts,2);
+ assert.equal(productAttempts,2);
 });
 
 test('existing products are all revalidated before new candidates and invalid slots are replenished',async()=>{
